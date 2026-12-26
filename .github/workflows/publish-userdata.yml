@@ -1,0 +1,60 @@
+name: publish userdata to release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: build run id
+        required: true
+      artifact_name:
+        description: artifact name
+        default: sheng-macos-27-16k
+      tag:
+        description: release tag
+        default: sheng-macos-27-16k-latest
+      part_size:
+        description: split part size
+        default: 1900M
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - name: Download artifact (stream)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          AID=$(gh api "repos/${{ github.repository }}/actions/runs/${{ inputs.run_id }}/artifacts" --jq ".artifacts[] | select(.name==\"${{ inputs.artifact_name }}\") | .id")
+          echo "artifact id=$AID"
+          mkdir -p work
+          gh api "repos/${{ github.repository }}/actions/artifacts/$AID/zip" > work/artifact.zip
+          ls -l work/
+          df -h .
+      - name: Split inner zst
+        run: |
+          set -euo pipefail
+          cd work
+          M=$(unzip -Z1 artifact.zip | grep -i '\.zst$' | head -1)
+          echo "member=$M"
+          unzip -p artifact.zip "$M" | split -b "${{ inputs.part_size }}" -d -a 2 - userdata-root.img.zst.part-
+          rm -f artifact.zip
+          cat userdata-root.img.zst.part-* | shasum -a 256 | awk '{print $1"  userdata-root.img.zst"}' > userdata-root.img.zst.sha256
+          ls -l
+          df -h .
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
+          gh release create "${{ inputs.tag }}" --repo "${{ github.repository }}" --title "${{ inputs.tag }}" --notes "sheng macOS 27 latest userdata-root (split parts). Reassemble: cat userdata-root.img.zst.part-* > userdata-root.img.zst && zstd -d userdata-root.img.zst"
+      - name: Upload parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" work/userdata-root.img.zst.part-* work/userdata-root.img.zst.sha256 --repo "${{ github.repository }}" --clobber
