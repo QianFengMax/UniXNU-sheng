@@ -87,6 +87,9 @@ while p + 46 <= len(cd) and cd[p:p + 4] == b"PK\x01\x02":
         raw = hr(dstart, dstart + csize - 1)
         if method == 8:
             raw = zlib.decompress(raw, -15)
+        d = os.path.dirname(member)
+        if d:
+            os.makedirs(d, exist_ok=True)
         with open(member, "wb") as f:
             f.write(raw)
         print("wrote", member, len(raw), "method", method)
