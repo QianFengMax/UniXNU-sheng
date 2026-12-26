@@ -13,7 +13,7 @@ on:
         description: release tag
         default: sheng-macos-27-16k-latest
       part_size:
-        description: split part size
+        description: split size for the big zst
         default: 1900M
 
 permissions:
@@ -23,9 +23,9 @@ permissions:
 jobs:
   publish:
     runs-on: macos-26
-    timeout-minutes: 150
+    timeout-minutes: 180
     steps:
-      - name: Download artifact (stream)
+      - name: Download artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -36,15 +36,25 @@ jobs:
           gh api "repos/${{ github.repository }}/actions/artifacts/$AID/zip" > work/artifact.zip
           ls -l work/
           df -h .
-      - name: Split inner zst
+      - name: Extract all
         run: |
           set -euo pipefail
           cd work
-          M=$(unzip -Z1 artifact.zip | grep -i '\.zst$' | head -1)
-          echo "member=$M"
-          unzip -p artifact.zip "$M" | split -b "${{ inputs.part_size }}" -d -a 2 - userdata-root.img.zst.part-
+          mkdir -p files
+          unzip -o artifact.zip -d files
           rm -f artifact.zip
-          cat userdata-root.img.zst.part-* | shasum -a 256 | awk '{print $1"  userdata-root.img.zst"}' > userdata-root.img.zst.sha256
+          ls -l files
+          df -h .
+      - name: Split zst + hashes
+        run: |
+          set -euo pipefail
+          cd work/files
+          Z=$(ls *.zst | head -1)
+          echo "zst=$Z"
+          split -b "${{ inputs.part_size }}" -d -a 2 "$Z" "$Z.part-"
+          rm -f "$Z"
+          cat "$Z.part-"* | shasum -a 256 | awk '{print $1"  '"$Z"'"}' > "$Z.sha256"
+          sha256sum *.img *.macho *.json *.dbr > static-sha256.txt 2>/dev/null || shasum -a 256 *.img *.macho *.json *.dbr > static-sha256.txt
           ls -l
           df -h .
       - name: Create release
@@ -52,9 +62,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" >/dev/null 2>&1 || \
-          gh release create "${{ inputs.tag }}" --repo "${{ github.repository }}" --title "${{ inputs.tag }}" --notes "sheng macOS 27 latest userdata-root (split parts). Reassemble: cat userdata-root.img.zst.part-* > userdata-root.img.zst && zstd -d userdata-root.img.zst"
-      - name: Upload parts
+          gh release create "${{ inputs.tag }}" --repo "${{ github.repository }}" --title "sheng macOS 27 latest (16k/8gb)" --notes "Complete latest (main) build set. Large userdata is split: reassemble with: cat userdata-root.img.zst.part-* > userdata-root.img.zst  then  zstd -d userdata-root.img.zst"
+      - name: Upload all
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "${{ inputs.tag }}" work/userdata-root.img.zst.part-* work/userdata-root.img.zst.sha256 --repo "${{ github.repository }}" --clobber
+          set -euo pipefail
+          gh release upload "${{ inputs.tag }}" work/files/*.part-* work/files/*.sha256 work/files/static-sha256.txt work/files/*.img work/files/*.macho work/files/*.json work/files/*.dbr --repo "${{ github.repository }}" --clobber
