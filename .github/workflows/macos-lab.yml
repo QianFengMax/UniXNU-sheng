@@ -260,6 +260,11 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
             ${{ steps.refs.outputs.work_dir }}/tree/build/xnu
 
+      - name: Force regenerate data seed (cache-bust for UNIXNU_LAB_PASSWORD)
+        run: |
+          rm -f "${{ steps.refs.outputs.work_dir }}/runtime/data.dbr"
+          echo "removed cached data.dbr to force regeneration with UNIXNU_LAB_PASSWORD"
+
       - name: Prepare installation
         working-directory: UniXNU
         env:
